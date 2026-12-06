@@ -42,6 +42,25 @@
   select { padding:5px; border:1px solid #c2c8d1; border-radius:5px; max-width:100%; }
   details.help { margin-top:18px; font-size:13px; color:#596171; background:#fff; border:1px solid var(--border); border-radius:8px; padding: 12px 16px; }
   .stat { font-size:13px; color:#59616f; margin-left:8px; }
+  .quiz-card { grid-column: 1 / -1; }
+  .quiz-rules { font-size:12.5px; color:#596171; line-height:1.7; margin:0 0 10px; }
+  .quiz-pick-grid { display:grid; grid-template-columns:1fr 1fr; gap:6px 14px; max-height:300px; overflow:auto; border:1px solid #e3e6eb; border-radius:6px; padding:10px 12px; background:#fbfcfe; }
+  .quiz-pick { display:flex; gap:8px; align-items:flex-start; font-size:13.5px; padding:3px 4px; border-radius:5px; cursor:pointer; }
+  .quiz-pick:hover { background:#eef4fb; }
+  .quiz-pick input { margin-top:4px; width:15px; height:15px; flex:none; accent-color:#2a5d8f; }
+  .quiz-pick .pick-text { line-height:1.55; }
+  .quiz-pick .pick-meta { display:block; font-size:11.5px; color:#8a919b; }
+  .quiz-pick .pick-meta.nopair { color:#b06a1f; }
+  .quiz-actions { display:flex; align-items:center; gap:12px; margin-top:10px; flex-wrap:wrap; }
+  .quiz-count { font-size:13px; color:#1f3a5f; font-weight:600; }
+  .quiz-hint { font-size:12.5px; color:#b5544e; min-height:18px; }
+  .quiz-saved { margin-top:14px; border-top:1px dotted #d7dbe2; padding-top:10px; }
+  .quiz-saved h3 { font-size:13.5px; margin:0 0 8px; color:#1f3a5f; }
+  .quiz-saved ul { margin:0; }
+  .quiz-saved li { flex-wrap:wrap; }
+  .quiz-saved a { color:#2a5d8f; text-decoration:none; font-size:12.5px; }
+  .quiz-saved a:hover { text-decoration:underline; }
+  .badge { display:inline-block; font-size:11px; background:#eef4fb; color:#2a5d8f; border-radius:10px; padding:1px 8px; margin-left:6px; }
 </style>
 </head>
 <body>
@@ -86,6 +105,66 @@
   </div>
 
   <aside>
+    <div class="card quiz-card">
+      <h2>随堂练习 · 选译文（勾选最多 {{ max_quiz_stems }} 句原文）</h2>
+      <p class="quiz-rules">
+        勾选要出题的原文后生成一套选择题：每题从本讲义取 <b>1 条正确译文 + 2 条干扰译文</b>并打乱顺序；
+        文字相同的译文算同一个选项，<b>同一选项在整套练习中只出现一次</b>；
+        只要有一条同文译句与题干有对照关系，该选项即正确。系统会在勾选句中求出<b>题数最多</b>的一套，
+        并列出未能用上的原文及原因。练习保存后即锁定原题与答案，此后增删讲义句子或对照，已发练习仍按出题时的答案判分。
+      </p>
+      <form method="post" action="{{ url_for('generate_quiz', document_id=doc['id']) }}" id="quiz-generate-form">
+        {% if sources %}
+        <div class="quiz-pick-grid">
+          {% for s in sources %}
+          {% set paired = pair_map.get(loop.index0, []) %}
+          <label class="quiz-pick">
+            <input type="checkbox" name="source_ids" value="{{ s.id }}" class="quiz-source-check">
+            <span class="pick-text">
+              <b>原文第 {{ s.position }} 句</b>：{{ s.text }}
+              <span class="pick-meta {{ 'nopair' if not paired }}">
+                {% if paired %}已对照 {{ paired|length }} 条译文句{% else %}暂无对照译文（无法作为正确题干）{% endif %}
+              </span>
+            </span>
+          </label>
+          {% endfor %}
+        </div>
+        <div class="quiz-actions">
+          <button type="submit">生成选译文练习</button>
+          <span class="quiz-count">已选 <span id="quiz-selected-count">0</span> / {{ max_quiz_stems }} 句</span>
+          <button type="button" class="ghost" id="quiz-clear-checks">清空勾选</button>
+          <span class="quiz-hint" id="quiz-check-hint" role="status"></span>
+        </div>
+        {% else %}
+        <p class="muted" style="font-size:13px;color:#8a919b">讲义还没有原文句子，请先在下方录入原文与译文并建立对照。</p>
+        {% endif %}
+      </form>
+
+      <div class="quiz-saved">
+        <h3>已保存的练习（可反复分享链接）</h3>
+        {% if quizzes %}
+        <ul class="list">
+          {% for q in quizzes %}
+          <li>
+            <span>
+              <a href="{{ url_for('quiz_manage', token=q['token']) }}">{{ q['title'] }}</a>
+              <span class="badge">{{ q['n_questions'] }} 题</span>
+              <span class="badge">{{ q['submission_count'] }} 份交卷</span>
+              <span class="muted">{{ q['created_at'] }}</span>
+            </span>
+            <span style="margin-left:auto; display:flex; gap:8px;">
+              <a href="{{ url_for('quiz_take', token=q['token']) }}" target="_blank" rel="noopener">学生作答链接 ↗</a>
+              <a href="{{ url_for('quiz_manage', token=q['token']) }}">教师管理</a>
+            </span>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="muted" style="font-size:12.5px;color:#8a919b;margin:0">还没有生成过练习。生成后会在这里列出，链接永久有效（数据保存在数据库中）。</p>
+        {% endif %}
+      </div>
+    </div>
+
     <div class="card">
       <h2>逐句录入</h2>
       <div class="stack">
@@ -204,7 +283,60 @@
     <summary>排版规则说明</summary>
     <p>把每一列切成若干连续小段，原文段与译文段一一配对成一行；某一行可以只有原文或只有译文。凡是有对照关系的句子必须落在同一行，因此这一行的原文段要包含该原文句，译文段也要包含该译文句。目标是在满足全部约束时让行数最多、每行切得最细。</p>
     <p>固定分页点把讲义切为若干独立页；每一页内部再各自细分为最多行。新增对照关系若会横跨固定分页点，改动会被拒绝并提示两端的句子，对照表与分页保持原状。</p>
+    <p>随堂练习的选项来自本讲义全部译文句；文字相同的译文合并为同一个选项，且整套练习中每个选项最多使用一次。生成器在老师勾选的句子中求题数最多的方案，未用上的原文会在教师管理页列出原因。练习生成时即固化题干、选项顺序与答案，之后修改讲义不影响已发练习的展示与判分。</p>
   </details>
 </main>
+<script>
+(function () {
+  var MAX = {{ max_quiz_stems }};
+  var boxes = Array.prototype.slice.call(document.querySelectorAll(".quiz-source-check"));
+  var counter = document.getElementById("quiz-selected-count");
+  var hint = document.getElementById("quiz-check-hint");
+  var form = document.getElementById("quiz-generate-form");
+  var clearBtn = document.getElementById("quiz-clear-checks");
+  if (!boxes.length) return;
+
+  function refresh() {
+    var checked = boxes.filter(function (b) { return b.checked; });
+    if (counter) counter.textContent = String(checked.length);
+    return checked;
+  }
+
+  boxes.forEach(function (box) {
+    box.addEventListener("change", function () {
+      var checked = refresh();
+      if (checked.length > MAX) {
+        box.checked = false;
+        refresh();
+        if (hint) hint.textContent = "每套练习最多勾选 " + MAX + " 句原文，已取消本次勾选。";
+      } else if (hint) {
+        hint.textContent = "";
+      }
+    });
+  });
+
+  if (clearBtn) {
+    clearBtn.addEventListener("click", function () {
+      boxes.forEach(function (b) { b.checked = false; });
+      refresh();
+      if (hint) hint.textContent = "";
+    });
+  }
+
+  if (form) {
+    form.addEventListener("submit", function (event) {
+      var checked = refresh();
+      if (checked.length === 0) {
+        event.preventDefault();
+        if (hint) hint.textContent = "请先勾选至少 1 句原文。";
+      } else if (checked.length > MAX) {
+        event.preventDefault();
+        if (hint) hint.textContent = "最多勾选 " + MAX + " 句原文。";
+      }
+    });
+  }
+  refresh();
+})();
+</script>
 </body>
 </html>

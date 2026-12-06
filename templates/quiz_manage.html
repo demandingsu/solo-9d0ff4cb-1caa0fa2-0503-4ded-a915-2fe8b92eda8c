@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>练习管理 · {{ quiz["title"] }}</title>
+<style>
+  :root { --border:#c9ced6; }
+  body { font-family: "Noto Serif SC", "Songti SC", serif; margin:0; background:#f4f5f7; color:#20242b; }
+  header { background:#1f3a5f; color:#fff; padding:18px 24px; }
+  header h1 { margin:0; font-size:20px; letter-spacing:1px; }
+  header p { margin:6px 0 0; font-size:13px; opacity:.85; }
+  header a { color:#cfe0f5; }
+  main { max-width: 980px; margin: 18px auto 60px; padding: 0 16px; }
+  .notice { padding:10px 14px; border-radius:6px; margin-bottom:14px; font-size:14px; background:#eaf6ec; border:1px solid #a5d6ae; color:#20572b; }
+  .card { background:#fff; border:1px solid var(--border); border-radius:8px; padding:16px 20px; margin-bottom:16px; box-shadow:0 1px 3px rgba(0,0,0,.06); }
+  .card h2 { font-size:16px; margin:0 0 12px; color:#1f3a5f; }
+  .share-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .share-row input[type=text] { flex:1; min-width:260px; padding:9px 10px; border:1px solid #c2c8d1; border-radius:5px; font:inherit; font-size:14px; background:#f8fafc; }
+  button, a.btn { padding:8px 16px; border:1px solid #2a5d8f; background:#2a5d8f; color:#fff; border-radius:5px; cursor:pointer; font:inherit; font-size:14px; text-decoration:none; display:inline-block; }
+  button.ghost, a.btn.ghost { background:#fff; color:#2a5d8f; }
+  button.copied { background:#2e7d43; border-color:#2e7d43; }
+  .meta { font-size:13px; color:#596171; margin-top:10px; line-height:1.8; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width: 820px) { .grid2 { grid-template-columns:1fr; } }
+  .unused-list { margin:0; padding-left:0; list-style:none; font-size:13.5px; }
+  .unused-list li { padding:8px 10px; border:1px solid #ecd9b8; background:#fff8ec; border-radius:6px; margin-bottom:7px; line-height:1.6; }
+  .unused-list .why { display:block; color:#8a5a12; font-size:12.5px; margin-top:2px; }
+  .all-used { color:#20572b; font-size:13.5px; background:#eaf6ec; border:1px solid #a5d6ae; border-radius:6px; padding:10px 12px; }
+  .q-block { padding:14px 0; border-top:1px dashed #dfe3e8; }
+  .q-block:first-of-type { border-top:0; }
+  .q-stem { font-size:15px; line-height:1.7; margin:0 0 8px; }
+  .q-stem .qno { display:inline-block; background:#1f3a5f; color:#fff; border-radius:50%; width:24px; height:24px; line-height:24px; text-align:center; font-size:12.5px; margin-right:8px; }
+  .q-stem .src-tag { display:block; font-size:12px; color:#8a919b; margin-bottom:2px; }
+  .opts { display:flex; flex-direction:column; gap:6px; margin-left:32px; }
+  .opt { padding:7px 11px; border:1px solid #d7dce3; border-radius:6px; font-size:14px; line-height:1.55; display:flex; gap:8px; align-items:flex-start; }
+  .opt.key { border-color:#7bbf8a; background:#eef8f0; }
+  .opt .letter { font-weight:700; color:#2a5d8f; flex:none; }
+  .opt.key .letter { color:#2e7d43; }
+  .opt .key-tag { margin-left:auto; font-size:12px; color:#2e7d43; font-weight:700; white-space:nowrap; }
+  table.subs { width:100%; border-collapse:collapse; font-size:13.5px; }
+  table.subs th, table.subs td { text-align:left; padding:8px 10px; border-bottom:1px solid #e6e9ee; }
+  table.subs th { color:#6b7380; font-size:12.5px; background:#f7f9fc; }
+  table.subs a { color:#2a5d8f; text-decoration:none; }
+  .score-pill { display:inline-block; padding:1px 10px; border-radius:12px; font-weight:700; font-size:13px; }
+  .score-pill.hi { background:#eaf6ec; color:#20572b; }
+  .score-pill.mid { background:#fff6e8; color:#8a5a12; }
+  .score-pill.lo { background:#fdecec; color:#912121; }
+  .muted { color:#8a919b; }
+  .lock-note { font-size:12.5px; color:#596171; background:#f2f5f9; border:1px solid #dde4ee; border-radius:6px; padding:9px 12px; line-height:1.7; }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{ quiz["title"] }} · 教师管理</h1>
+  <p>
+    <a href="{{ url_for('handout', document_id=quiz['document_id']) }}">← 返回讲义页</a>
+    · 生成时间 {{ quiz["created_at"] }}
+    · 练习令牌 <code>{{ quiz["token"] }}</code>
+  </p>
+</header>
+<main>
+  {% if message %}<div class="notice" role="status">{{ message }}</div>{% endif %}
+
+  <div class="card">
+    <h2>分享给学生的链接</h2>
+    <div class="share-row">
+      <input type="text" id="share-url" readonly value="{{ share_url }}">
+      <button type="button" id="copy-btn">复制链接</button>
+      <a class="btn ghost" href="{{ url_for('quiz_take', token=quiz['token']) }}" target="_blank" rel="noopener">打开学生页 ↗</a>
+    </div>
+    <div class="meta">
+      学生打开链接即可作答，交卷后立即看到得分与解析；老师可在本页查看全部交卷记录。<br>
+      <span class="muted">链接无需登录，持有链接者均可作答；请只在课堂内分享。</span>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>未用上的原文（{{ report.get("unused", [])|length }} 句）</h2>
+      {% set unused = report.get("unused", []) %}
+      {% if unused %}
+      <ul class="unused-list">
+        {% for u in unused %}
+        <li>
+          <strong>原文第 {{ u["position"] }} 句</strong>：{{ u["text"] }}
+          <span class="why">原因：{{ u["reason"] }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <div class="all-used">勾选的 {{ report.get("selected", [])|length }} 句原文全部成功出题，没有遗漏。</div>
+      {% endif %}
+      <div class="meta">讲义中不同译文文字共 {{ report.get("pool_distinct", 0) }} 种；每题使用 3 个互不重复的选项，整套选项也互不重复。</div>
+    </div>
+
+    <div class="card">
+      <h2>交卷记录（{{ submissions|length }} 份）</h2>
+      {% if submissions %}
+      <table class="subs">
+        <thead><tr><th>#</th><th>姓名</th><th>得分</th><th>时间</th><th>解析</th></tr></thead>
+        <tbody>
+          {% for s in submissions %}
+          {% set pct = (s["score"] * 100 // s["total"]) if s["total"] else 0 %}
+          <tr>
+            <td>{{ s["id"] }}</td>
+            <td>{{ s["student_name"] or "（未留名）" }}</td>
+            <td>
+              <span class="score-pill {{ 'hi' if pct >= 80 else ('mid' if pct >= 60 else 'lo') }}">{{ s["score"] }}/{{ s["total"] }}</span>
+            </td>
+            <td class="muted">{{ s["created_at"] }}</td>
+            <td><a href="{{ url_for('quiz_result', token=quiz['token'], submission_id=s['id']) }}">查看</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p class="muted" style="font-size:13.5px">还没有学生交卷。把上面的链接发到课堂即可。</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>已锁定的原题与答案（{{ payload["questions"]|length }} 题）</h2>
+    <p class="lock-note">
+      以下题干、选项顺序与正确答案是生成时的快照。之后即使在讲义中增删句子或修改对照，
+      学生端仍显示这些原题，并按这里的答案判分。
+    </p>
+    {% for q in payload["questions"] %}
+    <div class="q-block">
+      <p class="q-stem">
+        <span class="src-tag">第 {{ loop.index }} 题 · 题干来自原文第 {{ q.get("source_position") or loop.index }} 句（生成时编号）</span>
+        <span class="qno">{{ loop.index }}</span>{{ q["stem"] }}
+      </p>
+      <div class="opts">
+        {% for o in q["options"] %}
+        <div class="opt {{ 'key' if o['correct'] }}">
+          <span class="letter">{{ ["A", "B", "C", "D"][loop.index0] }}</span>
+          <span>{{ o["text"] }}</span>
+          {% if o["correct"] %}<span class="key-tag">✓ 正确答案</span>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</main>
+<script>
+(function () {
+  var btn = document.getElementById("copy-btn");
+  var input = document.getElementById("share-url");
+  if (!btn || !input) return;
+  btn.addEventListener("click", function () {
+    function done() {
+      btn.textContent = "已复制 ✓";
+      btn.classList.add("copied");
+      setTimeout(function () { btn.textContent = "复制链接"; btn.classList.remove("copied"); }, 1800);
+    }
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(input.value).then(done).catch(fallback);
+    } else {
+      fallback();
+    }
+    function fallback() {
+      input.focus();
+      input.select();
+      try { document.execCommand("copy"); done(); } catch (e) { window.prompt("请手动复制链接：", input.value); }
+    }
+  });
+})();
+</script>
+</body>
+</html>

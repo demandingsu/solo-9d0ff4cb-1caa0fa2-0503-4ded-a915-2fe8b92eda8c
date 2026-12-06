@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>得分 · {{ payload["title"] }}</title>
+<style>
+  body { font-family: "Noto Serif SC", "Songti SC", serif; margin:0; background:#f4f5f7; color:#20242b; }
+  header { background:#1f3a5f; color:#fff; padding:18px 24px; }
+  header h1 { margin:0; font-size:20px; letter-spacing:1px; }
+  main { max-width: 860px; margin: 20px auto 60px; padding: 0 16px; }
+  .score-card { background:#fff; border:1px solid #c9ced6; border-radius:10px; padding:26px 24px; box-shadow:0 1px 3px rgba(0,0,0,.06); text-align:center; margin-bottom:16px; }
+  .score-big { font-size:52px; font-weight:700; color:#1f3a5f; line-height:1.1; }
+  .score-big .total { font-size:24px; color:#8a919b; font-weight:400; }
+  .score-pct { font-size:15px; color:#596171; margin-top:6px; }
+  .score-verdict { display:inline-block; margin-top:12px; padding:6px 16px; border-radius:20px; font-size:14px; }
+  .score-verdict.good { background:#eaf6ec; color:#20572b; border:1px solid #a5d6ae; }
+  .score-verdict.mid { background:#fff6e8; color:#8a5a12; border:1px solid #e3c08a; }
+  .score-verdict.bad { background:#fdecec; color:#912121; border:1px solid #e5a3a3; }
+  .who { font-size:13px; color:#8a919b; margin-top:10px; }
+  .card { background:#fff; border:1px solid #c9ced6; border-radius:8px; padding:16px 22px; margin-bottom:14px; }
+  .q-head { display:flex; gap:10px; align-items:baseline; margin-bottom:10px; }
+  .q-no { background:#1f3a5f; color:#fff; border-radius:50%; width:24px; height:24px; line-height:24px; text-align:center; font-size:12.5px; flex:none; }
+  .q-no.right { background:#2e7d43; }
+  .q-no.wrong { background:#b5544e; }
+  .q-stem { font-size:15.5px; line-height:1.7; margin:0; }
+  .q-stem .src-tag { display:block; font-size:12px; color:#8a919b; margin-bottom:2px; }
+  .options { display:flex; flex-direction:column; gap:7px; margin:10px 0 0 34px; }
+  .opt { display:flex; gap:9px; align-items:flex-start; padding:9px 12px; border:1px solid #d7dce3; border-radius:7px; font-size:14.5px; line-height:1.6; background:#fcfdff; }
+  .opt .mark { flex:none; font-weight:700; }
+  .opt.correct { border-color:#7bbf8a; background:#eef8f0; }
+  .opt.correct .mark { color:#2e7d43; }
+  .opt.chosen-wrong { border-color:#e0a0a0; background:#fdf0f0; }
+  .opt.chosen-wrong .mark { color:#b5544e; }
+  .opt .tag { margin-left:auto; font-size:12px; white-space:nowrap; align-self:center; }
+  .tag.right { color:#2e7d43; font-weight:700; }
+  .tag.wrong { color:#b5544e; font-weight:700; }
+  .actions { display:flex; gap:12px; justify-content:center; margin-top:18px; flex-wrap:wrap; }
+  a.btn { display:inline-block; padding:9px 22px; border-radius:6px; text-decoration:none; font-size:14.5px; font-family:inherit; }
+  a.btn.primary { background:#2a5d8f; color:#fff; border:1px solid #2a5d8f; }
+  a.btn.ghost { background:#fff; color:#2a5d8f; border:1px solid #2a5d8f; }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{ payload["title"] }} · 成绩单</h1>
+  <p>判分依据练习生成时锁定的答案，不受讲义后续修改影响。</p>
+</header>
+<main>
+  {% set pct = (submission["score"] * 100 // submission["total"]) if submission["total"] else 0 %}
+  <div class="score-card">
+    <div class="score-big">{{ submission["score"] }}<span class="total"> / {{ submission["total"] }} 题</span></div>
+    <div class="score-pct">正确率 {{ pct }}%</div>
+    {% if pct == 100 %}
+    <div class="score-verdict good">满分！全部答对。</div>
+    {% elif pct >= 60 %}
+    <div class="score-verdict mid">不错，再看看错题解析。</div>
+    {% else %}
+    <div class="score-verdict bad">继续加油，对照解析复习一下。</div>
+    {% endif %}
+    <div class="who">
+      {% if submission["student_name"] %}{{ submission["student_name"] }} · {% endif %}
+      交卷时间 {{ submission["created_at"] }} · 答卷编号 #{{ submission["id"] }}
+    </div>
+    <div class="actions">
+      <a class="btn primary" href="{{ url_for('quiz_take', token=quiz['token']) }}">再做一次</a>
+      <a class="btn ghost" href="{{ url_for('quiz_manage', token=quiz['token']) }}">教师管理页</a>
+    </div>
+  </div>
+
+  {% for item in review %}
+  <div class="card">
+    <div class="q-head">
+      <span class="q-no {{ 'right' if item['is_correct'] else 'wrong' }}">{{ loop.index }}</span>
+      <p class="q-stem">
+        <span class="src-tag">题干 · 讲义原文第 {{ item["source_position"] or loop.index }} 句</span>
+        {{ item["stem"] }}
+      </p>
+      <span style="margin-left:auto; font-size:13px; font-weight:700; {{ 'color:#2e7d43' if item['is_correct'] else 'color:#b5544e' }}">
+        {{ '回答正确' if item['is_correct'] else '回答错误' }}
+      </span>
+    </div>
+    <div class="options">
+      {% for o in item["options"] %}
+      <div class="opt {{ 'correct' if o['correct'] }} {{ 'chosen-wrong' if o['chosen'] and not o['correct'] }}">
+        <span class="mark">{{ ["A", "B", "C", "D"][loop.index0] }}</span>
+        <span>{{ o["text"] }}</span>
+        {% if o["correct"] %}<span class="tag right">正确答案</span>{% endif %}
+        {% if o["chosen"] and not o["correct"] %}<span class="tag wrong">你的选择</span>{% endif %}
+        {% if o["chosen"] and o["correct"] %}<span class="tag right">你的选择 ✓</span>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+
+  <div class="actions">
+    <a class="btn primary" href="{{ url_for('quiz_take', token=quiz['token']) }}">再做一次</a>
+  </div>
+</main>
+</body>
+</html>

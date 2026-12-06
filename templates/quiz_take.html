@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ payload["title"] }} · 学生作答</title>
+<style>
+  body { font-family: "Noto Serif SC", "Songti SC", serif; margin:0; background:#f4f5f7; color:#20242b; }
+  header { background:#1f3a5f; color:#fff; padding:18px 24px; }
+  header h1 { margin:0; font-size:20px; letter-spacing:1px; }
+  header p { margin:6px 0 0; font-size:13px; opacity:.85; }
+  main { max-width: 860px; margin: 20px auto 60px; padding: 0 16px; }
+  .notice { padding:10px 14px; border-radius:6px; margin-bottom:14px; font-size:14px; }
+  .notice.error { background:#fdecec; border:1px solid #e5a3a3; color:#912121; }
+  .card { background:#fff; border:1px solid #c9ced6; border-radius:8px; padding:18px 22px; box-shadow:0 1px 3px rgba(0,0,0,.06); margin-bottom:16px; }
+  .meta-row { display:flex; gap:14px; flex-wrap:wrap; align-items:center; font-size:13.5px; color:#596171; }
+  .meta-row input[type=text] { flex:1; min-width:200px; padding:7px 10px; border:1px solid #c2c8d1; border-radius:5px; font:inherit; }
+  .question { padding:16px 0; border-top:1px dashed #dfe3e8; }
+  .question:first-of-type { border-top:0; }
+  .q-stem { font-size:16px; line-height:1.8; margin:0 0 12px; }
+  .q-stem .qno { display:inline-block; background:#1f3a5f; color:#fff; border-radius:50%; width:26px; height:26px; line-height:26px; text-align:center; font-size:13px; margin-right:8px; flex:none; }
+  .q-stem .src-tag { display:block; font-size:12px; color:#8a919b; margin-bottom:4px; }
+  .options { display:flex; flex-direction:column; gap:8px; margin-left:34px; }
+  .option { display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border:1px solid #d7dce3; border-radius:7px; cursor:pointer; font-size:15px; line-height:1.6; background:#fcfdff; }
+  .option:hover { border-color:#2a5d8f; background:#f2f7fc; }
+  .option input { margin-top:5px; width:16px; height:16px; accent-color:#2a5d8f; flex:none; }
+  .option .letter { font-weight:700; color:#2a5d8f; flex:none; min-width:20px; }
+  .option:has(input:checked) { border-color:#2a5d8f; background:#eaf2fb; }
+  .submit-bar { display:flex; align-items:center; gap:14px; margin-top:6px; }
+  button.primary { padding:10px 26px; border:1px solid #2a5d8f; background:#2a5d8f; color:#fff; border-radius:6px; cursor:pointer; font-size:15px; font-family:inherit; }
+  button.primary:hover { background:#234e78; }
+  .foot-note { font-size:12.5px; color:#8a919b; margin-top:10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{ payload["title"] }}</h1>
+  <p>请为每句原文选择正确的译文。交卷后立即显示得分与逐题解析。</p>
+</header>
+<main>
+  {% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
+
+  <form method="post" action="{{ url_for('quiz_submit', token=quiz['token']) }}">
+    <div class="card">
+      <div class="meta-row">
+        <label for="student-name"><strong>姓名 / 学号（选填）</strong></label>
+        <input id="student-name" name="name" type="text" maxlength="50" value="{{ form_name }}" placeholder="方便老师查看交卷记录">
+        <span>共 {{ payload["questions"]|length }} 题 · 每题 1 个正确选项</span>
+      </div>
+    </div>
+
+    <div class="card">
+      {% for q in payload["questions"] %}
+      <section class="question">
+        <p class="q-stem">
+          <span class="src-tag">题干 · 讲义原文第 {{ q.get("source_position") or loop.index }} 句</span>
+          <span style="display:flex; gap:8px; align-items:flex-start;">
+            <span class="qno">{{ loop.index }}</span>
+            <span>{{ q["stem"] }}</span>
+          </span>
+        </p>
+        <div class="options" role="radiogroup" aria-label="第 {{ loop.index }} 题选项">
+          {% for o in q["options"] %}
+          <label class="option">
+            <input type="radio" name="answer_{{ q["uid"] }}" value="{{ o["uid"] }}" required
+              {% if form_answers.get(q["uid"]) == o["uid"] %}checked{% endif %}>
+            <span class="letter">{{ ["A", "B", "C", "D"][loop.index0] }}</span>
+            <span>{{ o["text"] }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </section>
+      {% endfor %}
+
+      <div class="submit-bar">
+        <button class="primary" type="submit">交卷并查看得分</button>
+        <span class="foot-note">提交后按出题时锁定的答案判分；同一译文文字在整套练习中只作为一个选项。</span>
+      </div>
+    </div>
+  </form>
+</main>
+</body>
+</html>

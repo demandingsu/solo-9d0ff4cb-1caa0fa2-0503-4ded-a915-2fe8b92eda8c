@@ -9,7 +9,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py layout.py ./
+COPY app.py layout.py quiz.py seed_demo.py ./
 COPY templates ./templates
 
 RUN mkdir -p /data && chown -R 1001:1001 /app /data

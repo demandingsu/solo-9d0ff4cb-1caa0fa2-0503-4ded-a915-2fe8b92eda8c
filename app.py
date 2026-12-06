@@ -17,7 +17,10 @@ order of the NT/teacher's book is preserved exactly.
 
 from __future__ import annotations
 
+import json
 import os
+import random
+import secrets
 import sqlite3
 from contextlib import closing
 
@@ -33,6 +36,7 @@ from flask import (
 )
 
 import layout as layout_engine
+import quiz as quiz_engine
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS document (
@@ -71,6 +75,29 @@ CREATE TABLE IF NOT EXISTS page_break (
     t INTEGER NOT NULL,
     UNIQUE (document_id, k, t)
 );
+
+-- A saved, published quiz.  ``payload`` is an immutable snapshot of the
+-- generated questions (stem text, shuffled options and the answer key);
+-- later edits to the handout never rewrite it and grading reads only it.
+CREATE TABLE IF NOT EXISTS quiz (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id INTEGER NOT NULL REFERENCES document(id) ON DELETE CASCADE,
+    token TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL DEFAULT '',
+    payload TEXT NOT NULL DEFAULT '{}',
+    report TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS quiz_submission (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    quiz_id INTEGER NOT NULL REFERENCES quiz(id) ON DELETE CASCADE,
+    student_name TEXT NOT NULL DEFAULT '',
+    answers TEXT NOT NULL DEFAULT '{}',
+    score INTEGER NOT NULL DEFAULT 0,
+    total INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 
@@ -100,6 +127,7 @@ def create_app(config=None):
         db.commit()
 
     register_routes(app, get_db)
+    register_quiz_routes(app, get_db)
     return app
 
 
@@ -276,6 +304,8 @@ def _render_state(db, document_id, message=None, error=None, status=200):
                 }
             )
 
+    quizzes = _load_quiz_summaries(db, document_id)
+
     return render_template(
         "handout.html",
         doc=doc,
@@ -289,6 +319,8 @@ def _render_state(db, document_id, message=None, error=None, status=200):
         error=error,
         n_sources=len(sources),
         n_targets=len(targets),
+        quizzes=quizzes,
+        max_quiz_stems=quiz_engine.MAX_STEMS,
     ), status
 
 
@@ -650,6 +682,314 @@ def _short(text, limit=24):
     if not text:
         return ""
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+# --------------------------------------------------------------------------
+# in-class translation quiz (snapshot, shareable, graded at submission)
+# --------------------------------------------------------------------------
+
+
+def _load_quiz_summaries(db, document_id):
+    rows = db.execute(
+        """SELECT q.id, q.token, q.title, q.created_at, q.payload,
+                  (SELECT COUNT(*) FROM quiz_submission s
+                     WHERE s.quiz_id = q.id) AS submission_count
+           FROM quiz q
+           WHERE q.document_id = ?
+           ORDER BY q.id DESC""",
+        (document_id,),
+    ).fetchall()
+    summaries = []
+    for row in rows:
+        try:
+            payload = json.loads(row["payload"] or "{}")
+            n_questions = len(payload.get("questions", []))
+        except (ValueError, TypeError):
+            n_questions = 0
+        summaries.append(
+            {
+                "id": row["id"],
+                "token": row["token"],
+                "title": row["title"],
+                "created_at": row["created_at"],
+                "n_questions": n_questions,
+                "submission_count": row["submission_count"],
+            }
+        )
+    return summaries
+
+
+def _get_quiz_by_token(db, token):
+    return db.execute("SELECT * FROM quiz WHERE token = ?", (token,)).fetchone()
+
+
+def _quiz_payload(quiz_row):
+    return json.loads(quiz_row["payload"] or "{}")
+
+
+def _quiz_report(quiz_row):
+    try:
+        return json.loads(quiz_row["report"] or "{}")
+    except (ValueError, TypeError):
+        return {}
+
+
+def _build_stems_for_selection(db, document_id, selected_ids):
+    """Turn ticked source ids into engine ``Stem`` objects.
+
+    Correct texts are derived from current pairs and collapsed by text: a
+    target text is correct for a stem when any same-text target sentence is
+    paired with it.  Returns ``(stems, source_rows_by_id, target_rows)``.
+    """
+    _doc, sources, targets, pairs, _breaks = _load_handout(db, document_id)
+    source_by_id = {row["id"]: row for row in sources}
+
+    paired_sources_by_target: dict[int, list[int]] = {}
+    for pair in pairs:
+        paired_sources_by_target.setdefault(pair["target_id"], []).append(
+            pair["source_id"]
+        )
+
+    correct_by_source: dict[int, list[str]] = {row["id"]: [] for row in sources}
+    seen_text: dict[int, set[str]] = {row["id"]: set() for row in sources}
+    # Walk targets in displayed order so correct_texts has a stable order.
+    for target in targets:
+        text = target["text"]
+        for source_id in paired_sources_by_target.get(target["id"], []):
+            if source_id in correct_by_source and text not in seen_text[source_id]:
+                seen_text[source_id].add(text)
+                correct_by_source[source_id].append(text)
+
+    stems = []
+    for source_id in selected_ids:
+        source = source_by_id[source_id]
+        stems.append(
+            quiz_engine.Stem(
+                source_id=source["id"],
+                position=source["position"],
+                text=source["text"],
+                correct_texts=tuple(correct_by_source.get(source_id, [])),
+            )
+        )
+    pool_texts = [row["text"] for row in targets]
+    return stems, source_by_id, pool_texts
+
+
+def register_quiz_routes(app, get_db):
+    @app.route("/doc/<int:document_id>/quiz/generate", methods=["POST"])
+    def generate_quiz(document_id):
+        db = get_db()
+        _require_document(db, document_id)
+
+        raw_ids = request.form.getlist("source_ids")
+        selected_ids: list[int] = []
+        for raw in raw_ids:
+            try:
+                sid = int(raw)
+            except (TypeError, ValueError):
+                return _fail(db, document_id, "勾选的原文句子编号无效。")
+            if sid not in selected_ids:
+                selected_ids.append(sid)
+
+        if not selected_ids:
+            return _fail(db, document_id, "请先勾选至少 1 句原文，再生成随堂练习。")
+        if len(selected_ids) > quiz_engine.MAX_STEMS:
+            return _fail(
+                db,
+                document_id,
+                f"每套练习最多勾选 {quiz_engine.MAX_STEMS} 句原文，"
+                f"本次勾选了 {len(selected_ids)} 句，请减少勾选后重试。",
+            )
+
+        stems, source_by_id, pool_texts = _build_stems_for_selection(
+            db, document_id, selected_ids
+        )
+        missing = [sid for sid in selected_ids if sid not in source_by_id]
+        if missing:
+            return _fail(db, document_id, "勾选的原文中包含已不存在的句子，请刷新讲义后重试。")
+
+        result = quiz_engine.generate_quiz(stems, pool_texts, rng=random.Random())
+
+        if not result.questions:
+            # Nothing buildable: surface only the reason, do not save a quiz.
+            return _fail(db, document_id, result.reason or "无法生成练习。")
+
+        doc = db.execute(
+            "SELECT title FROM document WHERE id = ?", (document_id,)
+        ).fetchone()
+        title = f"{doc['title']} · 选译文随堂练习（{len(result.questions)} 题）"
+        token = secrets.token_urlsafe(16)
+        payload = {
+            "version": 1,
+            "document_id": document_id,
+            "title": title,
+            "questions": result.payload_questions,
+        }
+        report = {
+            "selected": result.selected,
+            "used_source_ids": result.used_source_ids,
+            "unused": result.unused,
+            "pool_distinct": result.pool_distinct,
+            "max_stems": quiz_engine.MAX_STEMS,
+        }
+        cur = db.execute(
+            "INSERT INTO quiz (document_id, token, title, payload, report) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                document_id,
+                token,
+                title,
+                json.dumps(payload, ensure_ascii=False),
+                json.dumps(report, ensure_ascii=False),
+            ),
+        )
+        db.commit()
+        return redirect(url_for("quiz_manage", token=token, created=1))
+
+    @app.route("/quiz/<token>")
+    def quiz_take(token):
+        db = get_db()
+        quiz_row = _get_quiz_by_token(db, token)
+        if quiz_row is None:
+            abort(404)
+        payload = _quiz_payload(quiz_row)
+        return render_template(
+            "quiz_take.html",
+            quiz=quiz_row,
+            payload=payload,
+            error=request.args.get("error"),
+            form_name="",
+            form_answers={},
+        )
+
+    @app.route("/quiz/<token>/submit", methods=["POST"])
+    def quiz_submit(token):
+        db = get_db()
+        quiz_row = _get_quiz_by_token(db, token)
+        if quiz_row is None:
+            abort(404)
+        payload = _quiz_payload(quiz_row)
+        questions = payload.get("questions", [])
+        student_name = request.form.get("name", "").strip()[:50]
+
+        answers: dict[str, str] = {}
+        form_answers: dict[str, str] = {}
+        missing = []
+        for question in questions:
+            qid = question["uid"]
+            chosen = request.form.get(f"answer_{qid}", "")
+            option_uids = {option["uid"] for option in question.get("options", [])}
+            if chosen not in option_uids:
+                missing.append(qid)
+                continue
+            answers[qid] = chosen
+            form_answers[qid] = chosen
+
+        if missing:
+            return (
+                render_template(
+                    "quiz_take.html",
+                    quiz=quiz_row,
+                    payload=payload,
+                    error="请回答全部题目后再交卷（每一题都要选择一个译文）。",
+                    form_name=student_name,
+                    form_answers=form_answers,
+                ),
+                400,
+            )
+
+        score = sum(
+            1
+            for question in questions
+            if quiz_engine.grade_answer(question, answers[question["uid"]])
+        )
+        total = len(questions)
+        cur = db.execute(
+            "INSERT INTO quiz_submission (quiz_id, student_name, answers, score, total) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                quiz_row["id"],
+                student_name,
+                json.dumps(answers, ensure_ascii=False),
+                score,
+                total,
+            ),
+        )
+        db.commit()
+        return redirect(url_for("quiz_result", token=token, submission_id=cur.lastrowid))
+
+    @app.route("/quiz/<token>/submission/<int:submission_id>")
+    def quiz_result(token, submission_id):
+        db = get_db()
+        quiz_row = _get_quiz_by_token(db, token)
+        if quiz_row is None:
+            abort(404)
+        submission = db.execute(
+            "SELECT * FROM quiz_submission WHERE id = ? AND quiz_id = ?",
+            (submission_id, quiz_row["id"]),
+        ).fetchone()
+        if submission is None:
+            abort(404)
+        payload = _quiz_payload(quiz_row)
+        answers = json.loads(submission["answers"] or "{}")
+
+        review = []
+        for index, question in enumerate(payload.get("questions", []), start=1):
+            chosen_uid = answers.get(question["uid"])
+            options_review = []
+            for option in question.get("options", []):
+                options_review.append(
+                    {
+                        "uid": option["uid"],
+                        "text": option["text"],
+                        "correct": bool(option.get("correct")),
+                        "chosen": option["uid"] == chosen_uid,
+                    }
+                )
+            chosen_option = next(
+                (o for o in options_review if o["uid"] == chosen_uid), None
+            )
+            review.append(
+                {
+                    "index": index,
+                    "uid": question["uid"],
+                    "stem": question["stem"],
+                    "source_position": question.get("source_position"),
+                    "options": options_review,
+                    "chosen_text": chosen_option["text"] if chosen_option else "（未作答）",
+                    "is_correct": bool(chosen_option and chosen_option["correct"]),
+                }
+            )
+        return render_template(
+            "quiz_result.html",
+            quiz=quiz_row,
+            payload=payload,
+            submission=submission,
+            review=review,
+        )
+
+    @app.route("/quiz/<token>/manage")
+    def quiz_manage(token):
+        db = get_db()
+        quiz_row = _get_quiz_by_token(db, token)
+        if quiz_row is None:
+            abort(404)
+        payload = _quiz_payload(quiz_row)
+        report = _quiz_report(quiz_row)
+        submissions = db.execute(
+            "SELECT * FROM quiz_submission WHERE quiz_id = ? ORDER BY id DESC",
+            (quiz_row["id"],),
+        ).fetchall()
+        share_url = request.host_url.rstrip("/") + url_for("quiz_take", token=token)
+        return render_template(
+            "quiz_manage.html",
+            quiz=quiz_row,
+            payload=payload,
+            report=report,
+            submissions=submissions,
+            share_url=share_url,
+            message=request.args.get("created") and "练习已保存：复制学生链接即可分享；题目与答案已锁定。",
+        )
 
 
 app = create_app()
