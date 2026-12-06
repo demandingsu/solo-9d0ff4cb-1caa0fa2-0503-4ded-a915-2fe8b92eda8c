@@ -1,0 +1,13 @@
+services:
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      BILINGUAL_DB: /data/handout.db
+    volumes:
+      - handout-data:/data
+    restart: unless-stopped
+
+volumes:
+  handout-data:

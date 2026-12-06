@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ doc["title"] }} · 双语对照</title>
+<style>
+  :root { --col-source: 1fr; --col-target: 1fr; --border: #c9ced6; }
+  body { font-family: "Noto Serif SC", "Songti SC", serif; margin: 0; background:#f4f5f7; color:#20242b; }
+  header { background:#1f3a5f; color:#fff; padding:16px 24px; }
+  header h1 { margin:0; font-size:20px; letter-spacing:1px; }
+  header p { margin:6px 0 0; font-size:13px; opacity:.85; }
+  main { max-width: 1100px; margin: 18px auto 60px; padding: 0 16px; }
+  .notice { padding:10px 14px; border-radius:6px; margin-bottom:14px; font-size:14px; }
+  .notice.error { background:#fdecec; border:1px solid #e5a3a3; color:#912121; }
+  .notice.ok { background:#eaf6ec; border:1px solid #a5d6ae; color:#20572b; }
+  .paper { background:#fff; border:1px solid var(--border); border-radius:8px; padding: 8px 0; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .page-label { font-size:12px; color:#6b7380; padding: 8px 18px 0; letter-spacing:.5px; }
+  .row { display:grid; grid-template-columns: var(--col-source) var(--col-target); border-top:1px dashed #dfe3e8; }
+  .row:first-child { border-top:0; }
+  .cell { padding: 7px 18px; min-height: 22px; font-size:15px; line-height:1.75; }
+  .cell.source { border-right:1px solid var(--border); }
+  .cell.empty { color:#b6bcc5; font-style:italic; }
+  .cell .tag { display:block; font-size:11px; color:#8a919b; margin-bottom:2px; }
+  .page-break { margin: 6px 12px; border:0; border-top: 3px double #d78a3c; position:relative; }
+  .page-break-label { text-align:center; font-size:12px; color:#a5681f; margin: 2px 0 6px; }
+  aside { display:grid; grid-template-columns: 1fr 1fr; gap:18px; margin-top:22px; }
+  .card { background:#fff; border:1px solid var(--border); border-radius:8px; padding:14px 16px; }
+  .card h2 { font-size:15px; margin:0 0 10px; color:#1f3a5f; }
+  .stack { display:flex; flex-direction:column; gap:8px; }
+  .stack form { display:flex; gap:6px; align-items:flex-start; }
+  input[type=text], textarea { flex: 1; padding:6px 8px; border:1px solid #c2c8d1; border-radius:5px; font: inherit; }
+  input[type=number] { width:72px; padding:6px; border:1px solid #c2c8d1; border-radius:5px; }
+  button { padding:6px 12px; border:1px solid #2a5d8f; background:#2a5d8f; color:#fff; border-radius:5px; cursor:pointer; font: inherit; }
+  button.ghost { background:#fff; color:#2a5d8f; }
+  button.danger { border-color:#b5544e; background:#fff; color:#b5544e; }
+  .list { margin:0; padding-left: 0; list-style:none; font-size:13px; }
+  .list li { display:flex; align-items:center; gap:6px; padding:4px 0; border-bottom:1px dotted #e3e6eb; }
+  .list li:last-child { border-bottom:0; }
+  .list .muted { color:#8a919b; }
+  .sentence-picker { display:flex; flex-direction:column; gap:6px; font-size:13px; }
+  select { padding:5px; border:1px solid #c2c8d1; border-radius:5px; max-width:100%; }
+  details.help { margin-top:18px; font-size:13px; color:#596171; background:#fff; border:1px solid var(--border); border-radius:8px; padding: 12px 16px; }
+  .stat { font-size:13px; color:#59616f; margin-left:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{ doc["title"] }} <span class="stat">共 {{ row_count }} 行 · 原文 {{ n_sources }} 句 · 译文 {{ n_targets }} 句</span></h1>
+  <p>左栏原文、右栏译文；同一对照关系上的句子必在同一行。每句只出现一次，各自保持原序，每行只取连续句。</p>
+</header>
+<main>
+  {% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
+  {% if message %}<div class="notice ok">{{ message }}</div>{% endif %}
+
+  <div class="paper">
+    {% for page in pages %}
+      <div class="page-label">第 {{ page.number }} 页 · {{ page.rows|length }} 行</div>
+      {% for row in page.rows %}
+        <div class="row">
+          <div class="cell source {{ 'empty' if not row.sources }}">
+            {%- if row.sources -%}
+              <span class="tag">原文第 {{ row.source_numbers }} 句</span>
+              {%- for s in row.sources -%}<div>{{ s.text }}</div>{%- endfor -%}
+            {%- else -%}<span class="muted">（本行原文留空）</span>{%- endif -%}
+          </div>
+          <div class="cell target {{ 'empty' if not row.targets }}">
+            {%- if row.targets -%}
+              <span class="tag">译文第 {{ row.target_numbers }} 句</span>
+              {%- for t in row.targets -%}<div>{{ t.text }}</div>{%- endfor -%}
+            {%- else -%}<span class="muted">（本行译文留空）</span>{%- endif -%}
+          </div>
+        </div>
+      {% endfor %}
+      {% if page.break %}
+        <hr class="page-break">
+        <div class="page-break-label">
+          固定分页点：原文第 {{ page.break.k }} 句后 / 译文第 {{ page.break.t }} 句后
+          <form method="post" action="{{ url_for('delete_break', document_id=doc['id']) }}" style="display:inline">
+            <input type="hidden" name="break_id" value="{{ page.break.id }}">
+            <button class="danger" type="submit">取消此分页</button>
+          </form>
+        </div>
+      {% endif %}
+    {% endfor %}
+  </div>
+
+  <aside>
+    <div class="card">
+      <h2>逐句录入</h2>
+      <div class="stack">
+        <form method="post" action="{{ url_for('add_sentence', document_id=doc['id']) }}">
+          <input type="hidden" name="kind" value="source">
+          <input type="text" name="text" placeholder="原文句子" required>
+          <input type="number" name="position" min="1" max="{{ n_sources + 1 }}" placeholder="插入位置">
+          <button type="submit">加原文</button>
+        </form>
+        <form method="post" action="{{ url_for('add_sentence', document_id=doc['id']) }}">
+          <input type="hidden" name="kind" value="target">
+          <input type="text" name="text" placeholder="译文句子" required>
+          <input type="number" name="position" min="1" max="{{ n_targets + 1 }}" placeholder="插入位置">
+          <button type="submit">加译文</button>
+        </form>
+      </div>
+      <p class="muted" style="font-size:12px; color:#8a919b; margin:10px 0 0">插入位置留空则追加到末尾。</p>
+    </div>
+
+    <div class="card">
+      <h2>对照关系</h2>
+      {% if sources and targets %}
+      <form method="post" action="{{ url_for('add_pair', document_id=doc['id']) }}" class="sentence-picker">
+        <label>原文
+          <select name="source_id" required>
+            {% for s in sources %}<option value="{{ s.id }}">第 {{ s.position }} 句：{{ s.text }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>译文
+          <select name="target_id" required>
+            {% for t in targets %}<option value="{{ t.id }}">第 {{ t.position }} 句：{{ t.text }}</option>{% endfor %}
+          </select>
+        </label>
+        <button type="submit">建立对照</button>
+      </form>
+      {% else %}
+      <p class="muted">先录入原文与译文句子，才能建立对照。</p>
+      {% endif %}
+      {% if pair_map %}
+      <ul class="list">
+        {% for s_index, paired_targets in pair_map.items() %}
+          {% for t_index in paired_targets %}
+          <li>
+            <span>原文 {{ s_index + 1 }} ↔ 译文 {{ t_index + 1 }}</span>
+            <form method="post" action="{{ url_for('delete_pair', document_id=doc['id']) }}">
+              <input type="hidden" name="source_id" value="{{ sources[s_index].id }}">
+              <input type="hidden" name="target_id" value="{{ targets[t_index].id }}">
+              <button class="danger" type="submit">删除</button>
+            </form>
+          </li>
+          {% endfor %}
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <h2>固定分页点</h2>
+      <p style="font-size:12px; color:#8a919b">在已定稿的纸本分页处固定分页点，讲义排版会保留它。分页点必须落在两行之间，不能切开任何对照关系。</p>
+      <form method="post" action="{{ url_for('add_break', document_id=doc['id']) }}" class="stack">
+        <label style="font-size:13px">原文第 <input type="number" name="k" min="0" max="{{ n_sources }}" required> 句后</label>
+        <label style="font-size:13px">译文第 <input type="number" name="t" min="0" max="{{ n_targets }}" required> 句后</label>
+        <button type="submit">固定分页</button>
+      </form>
+      {% if page_breaks %}
+      <ul class="list" style="margin-top:10px">
+        {% for brk in page_breaks %}
+        <li>
+          <span>第 {{ brk.page_before }}→{{ brk.page_after }} 页：原文 {{ brk.k }} / 译文 {{ brk.t }}</span>
+          <form method="post" action="{{ url_for('delete_break', document_id=doc['id']) }}">
+            <input type="hidden" name="break_id" value="{{ brk.id }}">
+            <button class="danger" type="submit">删除</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <h2>句子清单</h2>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; font-size:13px;">
+        <div>
+          <strong>原文</strong>
+          <ul class="list">
+            {% for s in sources %}
+            <li><span>{{ s.position }}. {{ s.text }}</span>
+              <form method="post" action="{{ url_for('delete_sentence', document_id=doc['id']) }}">
+                <input type="hidden" name="kind" value="source">
+                <input type="hidden" name="sentence_id" value="{{ s.id }}">
+                <button class="danger" type="submit">删</button>
+              </form>
+            </li>
+            {% else %}<li class="muted">暂无</li>{% endfor %}
+          </ul>
+        </div>
+        <div>
+          <strong>译文</strong>
+          <ul class="list">
+            {% for t in targets %}
+            <li><span>{{ t.position }}. {{ t.text }}</span>
+              <form method="post" action="{{ url_for('delete_sentence', document_id=doc['id']) }}">
+                <input type="hidden" name="kind" value="target">
+                <input type="hidden" name="sentence_id" value="{{ t.id }}">
+                <button class="danger" type="submit">删</button>
+              </form>
+            </li>
+            {% else %}<li class="muted">暂无</li>{% endfor %}
+          </ul>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <details class="help">
+    <summary>排版规则说明</summary>
+    <p>把每一列切成若干连续小段，原文段与译文段一一配对成一行；某一行可以只有原文或只有译文。凡是有对照关系的句子必须落在同一行，因此这一行的原文段要包含该原文句，译文段也要包含该译文句。目标是在满足全部约束时让行数最多、每行切得最细。</p>
+    <p>固定分页点把讲义切为若干独立页；每一页内部再各自细分为最多行。新增对照关系若会横跨固定分页点，改动会被拒绝并提示两端的句子，对照表与分页保持原状。</p>
+  </details>
+</main>
+</body>
+</html>
